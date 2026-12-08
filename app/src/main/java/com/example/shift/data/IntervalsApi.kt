@@ -66,19 +66,43 @@ data class Activity(
     val icu_atl: Double? = null,
     val icu_eftp: Double? = null,
     val map: ActivityMap? = null,
-    val source: String? = null
+    val source: String? = null,
+    /**
+     * Indoor flag, where the upload carries one — Strava sets it, and uploads that
+     * came by that route keep it. Absent on plenty of activities, so it is one
+     * signal for [isVirtual] rather than the whole answer.
+     */
+    val trainer: Boolean? = null
 )
 
 /**
- * Whether this was ridden on a trainer or in a simulator rather than out on the
- * road. Intervals types these "VirtualRide" (and "VirtualRun" for the treadmill),
- * so the prefix catches the family without naming each one.
+ * Indoor platforms whose rides do not arrive typed as virtual.
  *
- * Worth badging on screen because a virtual time is not comparable with an
- * outdoor one: no wind, no traffic, no descents to recover on.
+ * Veloscape rides come through as a plain "Ride", so the type cannot tell them from
+ * a road ride — the platform's name travels in the activity's title or its source
+ * instead. Only distinctive names belong in here: a word that could turn up in an
+ * ordinary ride title would badge real rides as indoor.
+ */
+private val INDOOR_PLATFORMS = listOf("veloscape")
+
+/**
+ * Whether this was ridden on a trainer or in a simulator rather than out on the
+ * road.
+ *
+ * Three signals, because no one of them covers the field. Intervals types some of
+ * these "VirtualRide" or "VirtualRun"; some uploads carry an explicit indoor flag;
+ * and the rest only give away the platform they came from by name.
+ *
+ * Worth badging on screen because a virtual time is not comparable with an outdoor
+ * one: no wind, no traffic, no descents to recover on.
  */
 val Activity.isVirtual: Boolean
-    get() = type.startsWith("Virtual", ignoreCase = true)
+    get() {
+        if (type.startsWith("Virtual", ignoreCase = true)) return true
+        if (trainer == true) return true
+        val provenance = "$name ${source ?: ""}"
+        return INDOOR_PLATFORMS.any { provenance.contains(it, ignoreCase = true) }
+    }
 
 @Serializable
 data class SportInfo(
