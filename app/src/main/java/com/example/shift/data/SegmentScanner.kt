@@ -28,6 +28,43 @@ data class EffectiveStream(
 
 object SegmentScanner {
 
+    /**
+     * How far off the segment's own line a fix may sit and still count as on it.
+     *
+     * Wide enough for ordinary GPS wander against a road centreline, narrow enough
+     * that the next road over is not mistaken for this one — which an earlier 80m
+     * corridor was happy to do.
+     */
+    private const val CORRIDOR_M = 35.0
+
+    /** Spacing of the points coverage is measured at, along the segment. */
+    private const val COVERAGE_SAMPLE_M = 20.0
+
+    /**
+     * Spacing the rider's own line is resampled to before coverage is measured.
+     *
+     * Coverage has to be judged against the line travelled, not the raw fixes. A
+     * one-second stream is 14m between fixes at 50km/h and 5m at 20km/h, so matching
+     * points against points would quietly score a fast run as a worse match than a
+     * slow one over the same road, and would read any GPS dropout as road never
+     * ridden. Filling the line in first removes both.
+     */
+    private const val TRACK_SAMPLE_M = 10.0
+
+    /**
+     * How much of the segment must have been ridden. Effectively all of it: clipping
+     * the finish from another road is the thing this exists to throw out.
+     */
+    private const val MIN_COVERAGE = 0.99
+
+    /**
+     * How much of what was ridden between the gates must have been on the segment.
+     * Loose by comparison, because it answers a different question — not "did they
+     * ride it" but "is the time honest" — and a pause or a brief wander off the line
+     * should not void an effort.
+     */
+    private const val MIN_TRACK_INTEGRITY = 0.55
+
     fun parseStream(rawJson: JsonElement): ParsedStream {
         var latData: List<Double>? = null
         var lngData: List<Double>? = null
@@ -269,14 +306,12 @@ object SegmentScanner {
                     latlngs = latlngs,
                     s = s,
                     e = e,
-                    polyPoints = decodedPolyline,
-                    minRatio = 0.55,
-                    corridorDistM = 80.0
+                    polyPoints = decodedPolyline
                 )
 
-
                 if (!isValidCoverage) {
-                    val logMsg = "REJECTED attempt ${activity.id} on course ${course.id}: Failed 70% route overlap or track integrity check"
+                    val logMsg = "REJECTED attempt ${activity.id} on course ${course.id}: " +
+                        "did not follow the segment between the gates"
                     android.util.Log.d("SegmentScanner", logMsg)
                     ScanLogBuffer.log(logMsg)
                     continue
@@ -338,41 +373,146 @@ object SegmentScanner {
         return matches
     }
 
+    /**
+     * Whether the rider actually followed the segment between the two gates.
+     *
+     * Two separate questions, and both have to hold. Coverage asks how much of the
+     * segment was ridden — a route that reaches the finish gate along a different
+     * road leaves most of the segment untouched, and that is the case this exists to
+     * reject. Integrity asks how much of what was ridden between the gates was on the
+     * segment, which is what stops a detour taken mid-effort from being timed as part
+     * of it.
+     *
+     * Coverage is measured at even spacing along the segment rather than over its
+     * vertices: a routed polyline carries dense points through bends and sparse ones
+     * down straights, so counting vertices quietly weights the corners and lets a
+     * long straight go unridden.
+     */
     private fun validateSegmentCoverage(
-
         latlngs: List<List<Double>>,
         s: Int,
         e: Int,
-        polyPoints: List<Pair<Double, Double>>,
-        minRatio: Double = 0.70,
-        corridorDistM: Double = 60.0
+        polyPoints: List<Pair<Double, Double>>
     ): Boolean {
         val trackSegment = latlngs.subList(s, e + 1)
-        if (trackSegment.isEmpty() || polyPoints.isEmpty()) return false
+        if (trackSegment.isEmpty() || polyPoints.size < 2) return false
 
-        var matchedPolyCount = 0
-        for (polyPt in polyPoints) {
-            val hasNearTrackPt = trackSegment.any { trackPt ->
-                haversineDistance(polyPt.first, polyPt.second, trackPt[0], trackPt[1]) <= corridorDistM
-            }
-            if (hasNearTrackPt) matchedPolyCount++
+        val samples = resamplePolyline(polyPoints, COVERAGE_SAMPLE_M)
+        if (samples.isEmpty()) return false
+
+        val riddenLine = resamplePolyline(trackSegment.map { Pair(it[0], it[1]) }, TRACK_SAMPLE_M)
+        val track = TrackIndex(riddenLine, CORRIDOR_M)
+        var coveredSamples = 0
+        for (sample in samples) {
+            if (track.hasPointNear(sample.first, sample.second, CORRIDOR_M)) coveredSamples++
         }
-        val courseCoverage = matchedPolyCount.toDouble() / polyPoints.size
+        val coverage = coveredSamples.toDouble() / samples.size
 
-        var inCorridorTrackCount = 0
+        // Bail before the integrity pass when coverage already fails. That pass walks
+        // the whole polyline per fix, and the window it would walk is at its longest
+        // exactly when coverage fails: a start gate early in the ride paired with a
+        // finish clipped hours later.
+        if (coverage < MIN_COVERAGE) {
+            val msg = "Coverage: ${(coverage * 100).toInt()}% of the segment ridden, " +
+                "needs ${(MIN_COVERAGE * 100).toInt()}%"
+            android.util.Log.d("SegmentScanner", msg)
+            ScanLogBuffer.log(msg)
+            return false
+        }
+
+        var onSegment = 0
         for (trackPt in trackSegment) {
-            val distToPoly = PolylineUtils.distanceToPolyline(polyPoints, trackPt[0], trackPt[1])
-            if (distToPoly <= corridorDistM) {
-                inCorridorTrackCount++
+            if (PolylineUtils.distanceToPolyline(polyPoints, trackPt[0], trackPt[1]) <= CORRIDOR_M) {
+                onSegment++
             }
         }
-        val trackIntegrity = inCorridorTrackCount.toDouble() / trackSegment.size
+        val integrity = onSegment.toDouble() / trackSegment.size
 
-        val covLogMsg = "Coverage evaluation: courseCoverage=${(courseCoverage*100).toInt()}%, trackIntegrity=${(trackIntegrity*100).toInt()}%"
-        android.util.Log.d("SegmentScanner", covLogMsg)
-        ScanLogBuffer.log(covLogMsg)
+        val msg = "Coverage: ${(coverage * 100).toInt()}% of the segment ridden, " +
+            "${(integrity * 100).toInt()}% of the ride between gates on it " +
+            "(needs ${(MIN_COVERAGE * 100).toInt()}% and ${(MIN_TRACK_INTEGRITY * 100).toInt()}%)"
+        android.util.Log.d("SegmentScanner", msg)
+        ScanLogBuffer.log(msg)
 
-        return courseCoverage >= minRatio && trackIntegrity >= minRatio
+        return integrity >= MIN_TRACK_INTEGRITY
+    }
+
+    /**
+     * The polyline rewritten as points roughly [spacingM] apart, so that measuring
+     * something per point measures it per metre of road.
+     */
+    private fun resamplePolyline(
+        points: List<Pair<Double, Double>>,
+        spacingM: Double
+    ): List<Pair<Double, Double>> {
+        if (points.size < 2 || spacingM <= 0.0) return points
+
+        val out = ArrayList<Pair<Double, Double>>()
+        out.add(points.first())
+        // Distance covered since the last sample was emitted, carried across legs.
+        var carried = 0.0
+
+        for (i in 0 until points.size - 1) {
+            val (aLat, aLng) = points[i]
+            val (bLat, bLng) = points[i + 1]
+            val legLength = haversineDistance(aLat, aLng, bLat, bLng)
+            if (legLength <= 0.0) continue
+
+            var along = spacingM - carried
+            while (along <= legLength) {
+                val fraction = along / legLength
+                out.add(Pair(aLat + (bLat - aLat) * fraction, aLng + (bLng - aLng) * fraction))
+                along += spacingM
+            }
+            carried = legLength - (along - spacingM)
+        }
+
+        out.add(points.last())
+        return out
+    }
+
+    /**
+     * The ride's fixes bucketed into a grid, so asking whether any fix is near a
+     * point only has to look at that point's cell and the eight around it.
+     *
+     * Without it this is a product of two long lists — every metre of segment against
+     * every fix of the ride — which is the kind of cost that turns a scan of a long
+     * history into a visible stall.
+     */
+    private class TrackIndex(points: List<Pair<Double, Double>>, cellM: Double) {
+        private val latDegPerCell = cellM / 111_320.0
+        // One reference latitude for the whole grid: deriving it per point would put
+        // inserts and lookups in different cells as the ride moves north or south.
+        private val lngDegPerCell = cellM /
+            (111_320.0 * kotlin.math.cos(Math.toRadians(points.firstOrNull()?.first ?: 0.0))
+                .coerceAtLeast(0.01))
+        private val cells = HashMap<Long, MutableList<Pair<Double, Double>>>()
+
+        init {
+            for (point in points) {
+                cells.getOrPut(keyFor(point.first, point.second)) { mutableListOf() }.add(point)
+            }
+        }
+
+        private fun keyFor(lat: Double, lng: Double): Long {
+            val latCell = kotlin.math.floor(lat / latDegPerCell).toLong()
+            val lngCell = kotlin.math.floor(lng / lngDegPerCell).toLong()
+            return latCell * 4_000_000L + lngCell
+        }
+
+        fun hasPointNear(lat: Double, lng: Double, withinM: Double): Boolean {
+            for (dLat in -1..1) {
+                for (dLng in -1..1) {
+                    val bucket = cells[
+                        keyFor(lat + dLat * latDegPerCell, lng + dLng * lngDegPerCell)
+                    ] ?: continue
+                    for (point in bucket) {
+                        if (haversineDistance(lat, lng, point.first, point.second) <= withinM) return true
+                    }
+                }
+            }
+            return false
+        }
     }
 
 
