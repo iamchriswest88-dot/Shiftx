@@ -69,6 +69,17 @@ data class Activity(
     val source: String? = null
 )
 
+/**
+ * Whether this was ridden on a trainer or in a simulator rather than out on the
+ * road. Intervals types these "VirtualRide" (and "VirtualRun" for the treadmill),
+ * so the prefix catches the family without naming each one.
+ *
+ * Worth badging on screen because a virtual time is not comparable with an
+ * outdoor one: no wind, no traffic, no descents to recover on.
+ */
+val Activity.isVirtual: Boolean
+    get() = type.startsWith("Virtual", ignoreCase = true)
+
 @Serializable
 data class SportInfo(
     val type: String,

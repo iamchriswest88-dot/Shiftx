@@ -66,6 +66,19 @@ class CourseDetailViewModel(
         }
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Lazily, emptyList())
 
+    /**
+     * Which efforts on this leaderboard were ridden indoors.
+     *
+     * The match cache stores no such flag, so it is read back from the ride each
+     * effort came from — which also means existing leaderboards gain the badge
+     * without anyone having to rescan. Efforts timed live on the Karoo carry no
+     * activity id to look up and so read as outdoor, which is what they almost
+     * always are.
+     */
+    val virtualActivityIds: StateFlow<Set<String>> = mainViewModel.activities
+        .map { activities -> activities.filter { it.isVirtual }.map { it.id }.toSet() }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Lazily, emptySet())
+
     fun setSelectedYear(year: String) {
         _selectedYear.value = year
     }

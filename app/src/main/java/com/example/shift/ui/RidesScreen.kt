@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.shift.data.Activity
+import com.example.shift.data.isVirtual
 import com.example.shift.theme.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -469,13 +470,22 @@ fun ActivityItem(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
-                    Text(
-                        text = activity.name,
-                        style = CardTitleStyle,
-                        color = ShiftTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = activity.name,
+                            style = CardTitleStyle,
+                            color = ShiftTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // fill = false so the name takes only what it needs and
+                            // the badge keeps its space instead of being pushed out.
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (activity.isVirtual) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            com.example.shift.ui.components.VirtualBadge()
+                        }
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle.uppercase(),
