@@ -56,6 +56,13 @@ android {
         }
     }
     
+    testOptions {
+        // The segment scanner logs through android.util.Log, which throws under a
+        // plain JVM test. Returning defaults lets its geometry be tested without
+        // dragging an emulator or a mocking framework in for the sake of a log line.
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         // lintVital runs on release builds only and treats this as fatal.
         // It is a Google Play distribution rule; this app is sideloaded from

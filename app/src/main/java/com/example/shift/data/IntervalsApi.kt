@@ -74,7 +74,13 @@ data class Activity(
      * been ridden — the activity it was paired with.
      */
     val category: String? = null,
-    val paired_activity_id: JsonElement? = null
+    val paired_activity_id: JsonElement? = null,
+    /**
+     * Indoor flag, where the upload carries one — Strava sets it, and uploads that
+     * came by that route keep it. Absent on plenty of activities, so it is one
+     * signal for [isVirtual] rather than the whole answer.
+     */
+    val trainer: Boolean? = null
 ) {
     /**
      * The paired activity's id, if intervals has matched this planned workout
@@ -89,6 +95,35 @@ data class Activity(
             return content.takeIf { it.isNotBlank() && it != "null" }
         }
 }
+
+/**
+ * Indoor platforms whose rides do not arrive typed as virtual.
+ *
+ * Veloscape rides come through as a plain "Ride", so the type cannot tell them from
+ * a road ride — the platform's name travels in the activity's title or its source
+ * instead. Only distinctive names belong in here: a word that could turn up in an
+ * ordinary ride title would badge real rides as indoor.
+ */
+private val INDOOR_PLATFORMS = listOf("veloscape")
+
+/**
+ * Whether this was ridden on a trainer or in a simulator rather than out on the
+ * road.
+ *
+ * Three signals, because no one of them covers the field. Intervals types some of
+ * these "VirtualRide" or "VirtualRun"; some uploads carry an explicit indoor flag;
+ * and the rest only give away the platform they came from by name.
+ *
+ * Worth badging on screen because a virtual time is not comparable with an outdoor
+ * one: no wind, no traffic, no descents to recover on.
+ */
+val Activity.isVirtual: Boolean
+    get() {
+        if (type.startsWith("Virtual", ignoreCase = true)) return true
+        if (trainer == true) return true
+        val provenance = "$name ${source ?: ""}"
+        return INDOOR_PLATFORMS.any { provenance.contains(it, ignoreCase = true) }
+    }
 
 @Serializable
 data class SportInfo(

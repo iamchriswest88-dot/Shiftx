@@ -505,35 +505,35 @@ class CourseViewModel(
                             heartrate = null
                         )
                         val scannedMatches = com.example.shift.data.SegmentScanner.detectGates(course, currentActivity, parsedStream)
+                        // The scanner is handed the full stream, so an empty result is
+                        // its answer and not a gap to paper over. Inventing a time from
+                        // the zone estimate here is how rides that only passed the
+                        // finish gate — on another road entirely — ended up on segment
+                        // leaderboards. Mark it scanned so it is not reconsidered, and
+                        // record nothing.
                         if (scannedMatches.isNotEmpty()) {
                             matchCacheManager.saveMatches(scannedMatches)
-                            matchCacheManager.markActivityAsScanned(course.id, currentActivity.id)
-                        } else {
-                            val fallbackMatch = com.example.shift.data.CourseMatch(
-                                courseId = course.id,
-                                activityId = currentActivity.id,
-                                activityName = currentActivity.name,
-                                date = currentActivity.start_date_local.substringBefore("T"),
-                                timeSeconds = bestTime,
-                                timestamp = System.currentTimeMillis(),
-                                estimatedTime = true
-                            )
-                            matchCacheManager.saveMatches(listOf(fallbackMatch))
-                            matchCacheManager.markActivityAsScanned(course.id, currentActivity.id)
                         }
+                        matchCacheManager.markActivityAsScanned(course.id, currentActivity.id)
                     }
 
                     // Read the display time back from the cache — the single source
                     // of truth both pages now share. The save above ran first, so
-                    // this ride's scanned entry is guaranteed to be in here.
+                    // this ride's accepted efforts are already in here.
                     val cachedMatches = matchCacheManager.getMatches(course.id)
                     val currentActivityId = _activity.value?.id?.toString() ?: ""
                     val cachedForThisRide = cachedMatches.filter { it.activityId == currentActivityId }
-                    val displayTime = cachedForThisRide.minOfOrNull { it.timeSeconds } ?: bestTime
+                    if (cachedForThisRide.isEmpty()) {
+                        android.util.Log.d(
+                            "DEBUG_MATCH",
+                            "Near ${course.name}'s gates but no effort stands (zone estimate was $bestTime)"
+                        )
+                        continue
+                    }
+                    val displayTime = cachedForThisRide.minOf { it.timeSeconds }
 
                     val rank = cachedMatches.count { it.timeSeconds < displayTime } + 1
-                    val isInCache = cachedForThisRide.isNotEmpty()
-                    val total = if (isInCache) cachedMatches.size else cachedMatches.size + 1
+                    val total = cachedMatches.size
 
                     android.util.Log.d("DEBUG_MATCH", "Found match for ${course.name} with time $displayTime (zone estimate was $bestTime), rank $rank/$total")
                     matches.add(CourseMatchInfo(course, displayTime, rank, total))

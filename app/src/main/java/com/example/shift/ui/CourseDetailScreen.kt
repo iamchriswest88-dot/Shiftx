@@ -41,6 +41,7 @@ fun CourseDetailScreen(
     onMatchClick: (String) -> Unit
 ) {
     val course by viewModel.course.collectAsState()
+    val virtualActivityIds by viewModel.virtualActivityIds.collectAsState()
     var matchToDelete by remember { mutableStateOf<com.example.shift.data.CourseMatch?>(null) }
 
 
@@ -302,12 +303,18 @@ fun CourseDetailScreen(
                                 val timeColor = if (match.estimatedTime) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displayTime,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            color = timeColor
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = displayTime,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                color = timeColor
+                                            )
                                         )
-                                    )
+                                        if (virtualActivityIds.contains(match.activityId)) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            com.example.shift.ui.components.VirtualBadge()
+                                        }
+                                    }
                                     Text(
                                         text = if (match.estimatedTime) "${match.date} (est.)" else match.date,
                                         style = MaterialTheme.typography.bodySmall.copy(
